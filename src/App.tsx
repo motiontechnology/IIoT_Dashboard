@@ -31,6 +31,8 @@ import {
 import { INITIAL_ASSETS, useTelemetryStream } from './hooks/useTelemetryStream';
 // import { IndustrialAsset, MetricKey, UnsTagRow } from './types/telemetry';
 import type { IndustrialAsset, MetricKey, UnsTagRow } from './types/telemetry';
+import logo from './assets/logo.png';
+
 const METRIC_CONFIG: Record<
   MetricKey,
   { label: string; unit: string; color: string; register: string }
@@ -221,7 +223,7 @@ export function App() {
           <div className="flex items-center gap-2.5">
             <Cpu className="w-6 h-6 text-blue-500" />
             <h1 className="text-xl font-bold tracking-tight">
-              MotionTech <span className="text-slate-400 font-normal">| {text.monitor}</span>
+              Oris <span className="text-slate-400 font-normal">| {text.monitor}</span>
             </h1>
           </div>
           <p className="text-xs text-slate-400 mt-1 font-mono">
@@ -609,7 +611,7 @@ function LoginPage({ onLogin, text, language, theme, setLanguage, setTheme }: Lo
         </div>
         <div className="mb-8 text-center">
           <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-blue-600/15 border border-blue-500/30 flex items-center justify-center">
-            <Cpu className="w-7 h-7 text-blue-400" />
+            <img src={logo} alt="Oris Logo" className="w-10 h-10 object-contain" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight">{text.loginTitle}</h1>
           <p className="text-sm text-slate-400 mt-1">{text.loginSubtitle}</p>

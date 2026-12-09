@@ -1,4 +1,4 @@
-# IIoT Dashboard
+# Oris
 
 Dashboard web para la visualizacion y el monitoreo de variables industriales de campo.
 El proyecto esta pensado como una interfaz de integracion con plataformas como n8n e
