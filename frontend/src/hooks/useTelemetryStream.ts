@@ -1,12 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import type {
+  ActiveAlarm,
   IndustrialAsset,
   TelemetryDataPoint,
-  TelemetryMetrics,
-  ActiveAlarm,
+  TelemetryPayload,
 } from '../types/telemetry';
 
 const MAX_WINDOW_SIZE = 30;
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const WEBSOCKET_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000';
 
 export const INITIAL_ASSETS: IndustrialAsset[] = [
   {
@@ -38,79 +40,143 @@ export const INITIAL_ASSETS: IndustrialAsset[] = [
   },
 ];
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTelemetryPayload(value: unknown): value is TelemetryPayload {
+  if (
+    !isRecord(value)
+    || typeof value.asset_id !== 'string'
+    || typeof value.timestamp !== 'string'
+    || Number.isNaN(Date.parse(value.timestamp))
+  ) {
+    return false;
+  }
+
+  const metricKeys = ['frequencyHz', 'currentA', 'busVoltageV', 'temperatureC', 'rpm'] as const;
+  return metricKeys.every((key) => {
+    const metric = value[key];
+    return typeof metric === 'number' && Number.isFinite(metric);
+  });
+}
+
+function toDataPoint(payload: TelemetryPayload): TelemetryDataPoint {
+  return {
+    timestamp: new Date(payload.timestamp).toTimeString().split(' ')[0] ?? payload.timestamp,
+    frequencyHz: payload.frequencyHz,
+    currentA: payload.currentA,
+    busVoltageV: payload.busVoltageV,
+    temperatureC: payload.temperatureC,
+    rpm: payload.rpm,
+  };
+}
+
+function mergeHistory(
+  fetchedPoints: TelemetryDataPoint[],
+  livePoints: TelemetryDataPoint[],
+): TelemetryDataPoint[] {
+  const pointsByTimestamp = new Map<string, TelemetryDataPoint>();
+  for (const point of [...fetchedPoints, ...livePoints]) {
+    pointsByTimestamp.set(point.timestamp, point);
+  }
+  return [...pointsByTimestamp.values()].slice(-MAX_WINDOW_SIZE);
+}
+
 export function useTelemetryStream(selectedAsset: IndustrialAsset) {
   const [isStreaming, setIsStreaming] = useState<boolean>(true);
-  const [isOvercurrentSimulated, setIsOvercurrentSimulated] = useState<boolean>(false);
   const [history, setHistory] = useState<TelemetryDataPoint[]>([]);
   const [alarms, setAlarms] = useState<ActiveAlarm[]>([]);
 
-  const generateNextMetrics = useCallback((): TelemetryMetrics => {
-    const baseFreq = 60.0 + (Math.random() - 0.5) * 0.4;
-    const baseCurrent = isOvercurrentSimulated
-      ? selectedAsset.ratedCurrentA * 1.35 + Math.random() * 1.5
-      : selectedAsset.ratedCurrentA * 0.72 + (Math.random() - 0.5) * 0.8;
-
-    return {
-      frequencyHz: Number(baseFreq.toFixed(2)),
-      currentA: Number(baseCurrent.toFixed(2)),
-      busVoltageV: Number((540 + (Math.random() - 0.5) * 4).toFixed(1)),
-      temperatureC: Number((isOvercurrentSimulated ? 78.5 : 46.2 + (Math.random() - 0.5) * 1.2).toFixed(1)),
-      rpm: Math.round((baseFreq / 60) * 1750),
-    };
-  }, [isOvercurrentSimulated, selectedAsset.ratedCurrentA]);
-
   useEffect(() => {
+    const controller = new AbortController();
     setHistory([]);
-    setIsOvercurrentSimulated(false);
+
+    async function loadHistory(): Promise<void> {
+      try {
+        const assetId = encodeURIComponent(selectedAsset.id);
+        const response = await fetch(
+          `${API_BASE_URL}/api/v1/assets/${assetId}/history?limit=${MAX_WINDOW_SIZE}`,
+          { signal: controller.signal },
+        );
+        if (!response.ok) {
+          throw new Error(`History request failed with status ${response.status}`);
+        }
+
+        const data: unknown = await response.json();
+        if (!Array.isArray(data) || !data.every(isTelemetryPayload)) {
+          throw new Error('History response did not contain valid telemetry payloads');
+        }
+        if (data.some((payload) => payload.asset_id !== selectedAsset.id)) {
+          throw new Error(`History response contained data for a different asset`);
+        }
+
+        const fetchedPoints = data.map(toDataPoint);
+        setHistory((livePoints) => mergeHistory(fetchedPoints, livePoints));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error(`Failed to load telemetry history for ${selectedAsset.id}`, error);
+      }
+    }
+
+    void loadHistory();
+    return () => controller.abort();
   }, [selectedAsset.id]);
 
   useEffect(() => {
     if (!isStreaming) return;
 
-    const interval = setInterval(() => {
-      const metrics = generateNextMetrics();
-      const now = new Date();
-      const timestamp = now.toTimeString().split(' ')[0];
+    const assetId = encodeURIComponent(selectedAsset.id);
+    const socket = new WebSocket(`${WEBSOCKET_BASE_URL}/ws/telemetry/${assetId}`);
 
-      const newPoint: TelemetryDataPoint = {
-        timestamp,
-        ...metrics,
-      };
+    socket.onmessage = (event: MessageEvent<string>) => {
+      try {
+        const data: unknown = JSON.parse(event.data);
+        if (!isTelemetryPayload(data) || data.asset_id !== selectedAsset.id) {
+          throw new Error('WebSocket message was not valid telemetry for the selected asset');
+        }
 
-      setHistory((prev) => [...prev.slice(-(MAX_WINDOW_SIZE - 1)), newPoint]);
+        const point = toDataPoint(data);
+        setHistory((previous) => [...previous.slice(-(MAX_WINDOW_SIZE - 1)), point]);
 
-      // Trigger fault alarm if current exceeds 115% of rated current
-      if (metrics.currentA > selectedAsset.ratedCurrentA * 1.15) {
-        setAlarms((prev) => {
-          const hasUnacked = prev.some(
-            (a) => a.assetId === selectedAsset.id && !a.acknowledged
-          );
-          if (hasUnacked) return prev;
+        if (data.currentA > selectedAsset.ratedCurrentA * 1.15) {
+          setAlarms((previous) => {
+            const hasUnacknowledgedAlarm = previous.some(
+              (alarm) => alarm.assetId === selectedAsset.id && !alarm.acknowledged,
+            );
+            if (hasUnacknowledgedAlarm) return previous;
 
-          return [
-            {
-              id: crypto.randomUUID(),
-              assetId: selectedAsset.id,
-              assetName: selectedAsset.name,
-              severity: 'CRITICAL',
-              message: `Overcurrent fault detected: ${metrics.currentA} A (Rated: ${selectedAsset.ratedCurrentA} A)`,
-              timestamp,
-              acknowledged: false,
-            },
-            ...prev,
-          ];
-        });
+            return [
+              {
+                id: crypto.randomUUID(),
+                assetId: selectedAsset.id,
+                assetName: selectedAsset.name,
+                severity: 'CRITICAL',
+                message: `Overcurrent fault detected: ${data.currentA} A (Rated: ${selectedAsset.ratedCurrentA} A)`,
+                timestamp: point.timestamp,
+                acknowledged: false,
+              },
+              ...previous,
+            ];
+          });
+        }
+      } catch (error) {
+        console.error(`Failed to process telemetry for ${selectedAsset.id}`, error);
       }
-    }, 1000);
+    };
 
-    return () => clearInterval(interval);
-  }, [isStreaming, generateNextMetrics, selectedAsset]);
+    socket.onerror = (event: Event) => {
+      console.error(`Telemetry WebSocket error for ${selectedAsset.id}`, event);
+    };
 
-  const acknowledgeAlarm = (alarmId: string) => {
-    setAlarms((prev) =>
-      prev.map((alarm) =>
-        alarm.id === alarmId ? { ...alarm, acknowledged: true } : alarm
-      )
+    return () => socket.close();
+  }, [isStreaming, selectedAsset]);
+
+  const acknowledgeAlarm = (alarmId: string): void => {
+    setAlarms((previous) =>
+      previous.map((alarm) =>
+        alarm.id === alarmId ? { ...alarm, acknowledged: true } : alarm,
+      ),
     );
   };
 
@@ -129,8 +195,6 @@ export function useTelemetryStream(selectedAsset: IndustrialAsset) {
     alarms,
     isStreaming,
     setIsStreaming,
-    isOvercurrentSimulated,
-    setIsOvercurrentSimulated,
     acknowledgeAlarm,
   };
 }

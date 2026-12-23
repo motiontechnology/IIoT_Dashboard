@@ -85,8 +85,6 @@ interface Translations {
   unsNamespace: string;
   streaming: string;
   paused: string;
-  stopFault: string;
-  simulateFault: string;
   acknowledge: string;
   loading: string;
   languageTitle: string;
@@ -150,8 +148,6 @@ export function App() {
     alarms,
     isStreaming,
     setIsStreaming,
-    isOvercurrentSimulated,
-    setIsOvercurrentSimulated,
     acknowledgeAlarm,
   } = useTelemetryStream(selectedAsset);
 
@@ -291,30 +287,17 @@ export function App() {
           </select>
 
           {isAdmin && (
-            <>
-              <button
-                onClick={() => setIsOvercurrentSimulated((prev) => !prev)}
-                className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
-                  isOvercurrentSimulated
-                    ? 'bg-red-500/20 border-red-500 text-red-300'
-                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
-                }`}
-              >
-                {isOvercurrentSimulated ? text.stopFault : text.simulateFault}
-              </button>
-
-              <button
-                onClick={() => setIsStreaming((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                  isStreaming
-                    ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/40'
-                    : 'bg-amber-600/20 text-amber-400 border border-amber-500/40'
-                }`}
-              >
-                {isStreaming ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                {isStreaming ? text.streaming : text.paused}
-              </button>
-            </>
+            <button
+              onClick={() => setIsStreaming((prev) => !prev)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                isStreaming
+                  ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/40'
+                  : 'bg-amber-600/20 text-amber-400 border border-amber-500/40'
+              }`}
+            >
+              {isStreaming ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {isStreaming ? text.streaming : text.paused}
+            </button>
           )}
 
           <button

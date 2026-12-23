@@ -19,8 +19,6 @@
   "unsNamespace": "UNS Namespace",
   "streaming": "STREAMING",
   "paused": "PAUSED",
-  "stopFault": "Stop Fault Injection",
-  "simulateFault": "Simulate Overcurrent",
   "acknowledge": "Acknowledge",
   "loading": "Loading...",
   "languageTitle": "Change to English",

@@ -16,6 +16,11 @@ export interface TelemetryDataPoint extends TelemetryMetrics {
   timestamp: string;
 }
 
+export interface TelemetryPayload extends TelemetryMetrics {
+  asset_id: string;
+  timestamp: string;
+}
+
 export interface IndustrialAsset {
   id: string;
   name: string;
