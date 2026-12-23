@@ -1,0 +1,2 @@
+# Add application services after their container build configuration is defined.
+services: {}
